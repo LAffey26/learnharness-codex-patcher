@@ -1,8 +1,28 @@
 "use strict";
 
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+
+function hydrateMacICloudDir(dir) {
+  if (process.platform !== "darwin" || !dir || !fs.existsSync(dir)) return;
+  try {
+    execFileSync("brctl", ["download", dir], { stdio: "ignore", timeout: 15000 });
+  } catch {}
+  const walk = d => {
+    try {
+      for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
+        const full = path.join(d, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.name.endsWith(".icloud")) {
+          try { execFileSync("brctl", ["download", full], { stdio: "ignore", timeout: 10000 }); } catch {}
+        }
+      }
+    } catch {}
+  };
+  walk(dir);
+}
 
 function findICloudSyncDir() {
   if (process.env.LEARNHARNESS_ICLOUD_SYNC_DIR) {
@@ -18,7 +38,7 @@ function findICloudSyncDir() {
         ]
       : [];
   for (const root of candidates) {
-    if (fs.existsSync(root)) return path.join(root, "LearnHarness-Sync");
+    if (fs.existsSync(root)) return path.join(root, "LearnHarness", "Sync");
   }
   return null;
 }
@@ -80,6 +100,7 @@ exports.activate = ctx => {
     if (!cloudDir) {
       return { found: false, cloudDir: null, localChats, localGraph, cloudChats: 0, cloudGraph: 0, meta: null };
     }
+    hydrateMacICloudDir(cloudDir);
     const cloudChats = listFilesRecursive(path.join(cloudDir, "chats")).length;
     const cloudGraph = listFilesRecursive(path.join(cloudDir, "graph")).length;
     return {
@@ -128,7 +149,8 @@ exports.activate = ctx => {
 
   function pullFromCloud() {
     const cloudDir = findICloudSyncDir();
-    if (!cloudDir || !fs.existsSync(cloudDir)) throw new Error("Папка iCloud Drive / LearnHarness-Sync не найдена.");
+    if (!cloudDir || !fs.existsSync(cloudDir)) throw new Error("Папка iCloud Drive / LearnHarness/Sync не найдена.");
+    hydrateMacICloudDir(cloudDir);
 
     let pulled = 0;
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
