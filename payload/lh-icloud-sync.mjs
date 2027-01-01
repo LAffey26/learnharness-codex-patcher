@@ -1,8 +1,29 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 const log = (...args) => console.info('[icloud-sync]', ...args);
+
+function hydrateMacICloudDir(dir) {
+  if (process.platform !== 'darwin' || !dir || !fs.existsSync(dir)) return;
+  try {
+    execFileSync('brctl', ['download', dir], { stdio: 'ignore', timeout: 15000 });
+  } catch {}
+  // Also request download for any nested .icloud placeholder files
+  const walk = d => {
+    try {
+      for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
+        const full = path.join(d, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.name.endsWith('.icloud')) {
+          try { execFileSync('brctl', ['download', full], { stdio: 'ignore', timeout: 10000 }); } catch {}
+        }
+      }
+    } catch {}
+  };
+  walk(dir);
+}
 
 function getUserDataRoot() {
   if (process.platform === 'win32') {
@@ -30,7 +51,7 @@ export function findICloudSyncDir() {
 
   for (const root of candidates) {
     if (fs.existsSync(root)) {
-      return path.join(root, 'LearnHarness-Sync');
+      return path.join(root, 'LearnHarness', 'Sync');
     }
   }
   return null;
@@ -218,6 +239,7 @@ export async function setupICloudSync(options = {}) {
 
   fs.mkdirSync(localDataDir, { recursive: true });
   fs.mkdirSync(cloudDir, { recursive: true });
+  hydrateMacICloudDir(cloudDir);
   const backupRoot = path.join(userDataRoot, 'icloud-pull-backup');
 
   // Startup sync (runs BEFORE LearnHarness Next.js server opens chats/graph)
