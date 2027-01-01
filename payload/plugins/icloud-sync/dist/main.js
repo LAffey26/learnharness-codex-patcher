@@ -96,7 +96,7 @@ function mountSyncPanel(ctx, container, signal, { inDialog = false } = {}) {
           justifyContent: "space-between",
           gap: "18px",
           width: "100%",
-          padding: "4px 2px",
+          padding: "26px 2px 4px 2px",
           boxSizing: "border-box",
         }
       : {
