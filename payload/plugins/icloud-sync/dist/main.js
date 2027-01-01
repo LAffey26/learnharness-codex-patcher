@@ -25,82 +25,215 @@ function formatTime(iso) {
   }
 }
 
+function pluralChats(n) {
+  const num = Number(n) || 0;
+  const mod10 = num % 10;
+  const mod100 = num % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${num} чат`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${num} чата`;
+  return `${num} чатов`;
+}
+
+function formatError(prefix, err) {
+  const msg = String(err?.message || err || "Неизвестная ошибка");
+  if (/ETIMEDOUT|timed out/i.test(msg)) {
+    return `${prefix}: iCloud Drive временно не отвечает (ETIMEDOUT). Подождите несколько секунд, пока iCloud завершит загрузку файлов, и повторите попытку.`;
+  }
+  return `${prefix}: ${msg}`;
+}
+
+function formatDeletionParts(res) {
+  const parts = [];
+  if (res.deleted > 0) parts.push(`удалено чатов — ${res.deleted}`);
+  if (res.deletedRecords > 0) parts.push(`удалено записей графа — ${res.deletedRecords}`);
+  return parts;
+}
+
 const CLOUD_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>';
 
-function mountSyncPanel(ctx, container, signal) {
+const ARROW_UP_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>';
+
+const ARROW_DOWN_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>';
+
+const REFRESH_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
+
+function makeIconButton(doc, svg, title, btnStyle) {
+  const btn = el(doc, "button", {
+    type: "button",
+    style: btnStyle,
+    title,
+    ariaLabel: title,
+  });
+  btn.innerHTML = svg;
+  return btn;
+}
+
+function mountSyncPanel(ctx, container, signal, { inDialog = false } = {}) {
   const doc = container.ownerDocument;
   const root = el(doc, "div", {
     style: {
       display: "flex",
       flexDirection: "column",
-      gap: "10px",
+      gap: "8px",
+      width: "100%",
+      maxWidth: inDialog ? "none" : "460px",
       fontSize: "13px",
       lineHeight: "1.45",
-      maxWidth: "420px",
+      boxSizing: "border-box",
     },
   });
 
-  const infoBox = el(doc, "div", {
+  const panelRow = el(doc, "div", {
+    style: inDialog
+      ? {
+          display: "flex",
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "18px",
+          width: "100%",
+          padding: "4px 2px",
+          boxSizing: "border-box",
+        }
+      : {
+          display: "flex",
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "16px",
+          width: "100%",
+          padding: "12px 14px",
+          borderRadius: "10px",
+          border: "1px solid rgba(128,128,128,0.28)",
+          boxSizing: "border-box",
+        },
+  });
+
+  const statusText = el(doc, "div", {
+    style: { fontWeight: "500", fontSize: "13.5px" },
+    textContent: "Загрузка статуса iCloud...",
+  });
+  const countsText = el(doc, "div", {
+    style: { opacity: "0.88", fontSize: "13px" },
+    textContent: "",
+  });
+  const lastSyncText = el(doc, "div", {
+    style: { opacity: "0.78", fontSize: "13px" },
+    textContent: "",
+  });
+
+  const details = el(
+    doc,
+    "div",
+    {
+      style: {
+        display: "flex",
+        flexDirection: "column",
+        gap: "8px",
+        flex: "1 1 auto",
+        minWidth: "0",
+      },
+    },
+    statusText,
+    countsText,
+    lastSyncText
+  );
+
+  const divider = el(doc, "div", {
     style: {
-      padding: "8px 10px",
-      borderRadius: "8px",
-      border: "1px solid rgba(128,128,128,0.28)",
-      display: "flex",
-      flexDirection: "column",
-      gap: "3px",
-      fontSize: "12px",
+      width: "1px",
+      alignSelf: "stretch",
+      background: "rgba(128,128,128,0.32)",
+      flexShrink: "0",
     },
   });
-
-  const statusText = el(doc, "div", { style: { fontWeight: "500" }, textContent: "Загрузка статуса iCloud..." });
-  const countsText = el(doc, "div", { style: { opacity: "0.8" }, textContent: "" });
-  const lastSyncText = el(doc, "div", { style: { opacity: "0.7" }, textContent: "" });
-  infoBox.append(statusText, countsText, lastSyncText);
 
   const btnStyle = {
-    flex: "1",
-    padding: "7px 10px",
-    borderRadius: "7px",
+    width: "34px",
+    height: "34px",
+    flex: "0 0 34px",
+    padding: "0",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: "8px",
     border: "1px solid rgba(128,128,128,0.45)",
     background: "transparent",
     color: "inherit",
     cursor: "pointer",
-    fontSize: "12.5px",
-    fontWeight: "500",
-    whiteSpace: "nowrap",
+    lineHeight: "1",
+    boxSizing: "border-box",
   };
 
-  const pushBtn = el(doc, "button", { type: "button", style: btnStyle, textContent: "↑ В облако" });
-  const pullBtn = el(doc, "button", { type: "button", style: btnStyle, textContent: "↓ Из облака" });
-  const btnRow = el(doc, "div", { style: { display: "flex", gap: "8px" } }, pushBtn, pullBtn);
+  const pushBtn = makeIconButton(doc, ARROW_UP_SVG, "Отправить в облако", btnStyle);
+  const pullBtn = makeIconButton(doc, ARROW_DOWN_SVG, "Загрузить из облака", btnStyle);
+  const refreshBtn = makeIconButton(doc, REFRESH_SVG, "Обновить данные", btnStyle);
+
+  const btnCol = el(
+    doc,
+    "div",
+    {
+      style: {
+        display: "flex",
+        flexDirection: "column",
+        gap: "8px",
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: "0",
+      },
+    },
+    pushBtn,
+    pullBtn,
+    refreshBtn
+  );
 
   const feedback = el(doc, "div", {
-    style: { minHeight: "18px", fontSize: "12px", opacity: "0.9", whiteSpace: "pre-wrap" },
+    style: {
+      display: "none",
+      fontSize: "12px",
+      opacity: "0.9",
+      whiteSpace: "pre-wrap",
+      paddingTop: "4px",
+      borderTop: "1px solid rgba(128,128,128,0.2)",
+    },
   });
 
-  root.append(infoBox, btnRow, feedback);
+  const setFeedback = text => {
+    feedback.textContent = text || "";
+    feedback.style.display = text ? "block" : "none";
+  };
+
+  panelRow.append(details, divider, btnCol);
+  root.append(panelRow, feedback);
   container.append(root);
 
   const setBusy = busy => {
     pushBtn.disabled = busy;
     pullBtn.disabled = busy;
+    refreshBtn.disabled = busy;
     pushBtn.style.opacity = busy ? "0.55" : "1";
     pullBtn.style.opacity = busy ? "0.55" : "1";
+    refreshBtn.style.opacity = busy ? "0.55" : "1";
+    pushBtn.style.cursor = busy ? "default" : "pointer";
+    pullBtn.style.cursor = busy ? "default" : "pointer";
+    refreshBtn.style.cursor = busy ? "default" : "pointer";
   };
 
   const renderStatus = s => {
     if (signal.aborted || !s) return;
     if (!s.found) {
       statusText.textContent = "iCloud Drive: не найден";
-      countsText.textContent = `Локально: чатов ${s.localChats} · файлов графа ${s.localGraph}`;
+      countsText.textContent = `Локально: ${pluralChats(s.localChats)} · В облаке: ${pluralChats(0)}`;
       lastSyncText.textContent = "Проверьте, что включён iCloud Drive.";
       return;
     }
     statusText.textContent = "iCloud Drive: подключён";
-    countsText.textContent = `Локально: ${s.localChats} чат(ов), ${s.localGraph} граф · В облаке: ${s.cloudChats} чат(ов), ${s.cloudGraph} граф`;
-    const who = s.meta?.platform ? ` (${s.meta.platform})` : "";
-    lastSyncText.textContent = `Последняя выгрузка: ${formatTime(s.meta?.lastPushAt)}${who}`;
+    countsText.textContent = `Локально: ${pluralChats(s.localChats)} · В облаке: ${pluralChats(s.cloudChats)}`;
+    lastSyncText.textContent = `Последняя выгрузка: ${formatTime(s.meta?.lastPushAt)}`;
   };
 
   async function refresh() {
@@ -108,22 +241,49 @@ function mountSyncPanel(ctx, container, signal) {
       const s = await ctx.call("status");
       renderStatus(s);
     } catch (err) {
-      if (!signal.aborted) feedback.textContent = `Ошибка: ${err?.message || err}`;
+      if (!signal.aborted) setFeedback(formatError("Ошибка", err));
     }
   }
 
   pushBtn.addEventListener("click", async () => {
     setBusy(true);
-    feedback.textContent = "Выгружаю чаты и граф в iCloud...";
+    setFeedback("Выгружаю чаты, граф и удаления в iCloud...");
     try {
       const res = await ctx.call("push");
       if (signal.aborted) return;
       renderStatus(res.status);
-      feedback.textContent = res.pushed > 0
-        ? `Готово: выгружено файлов — ${res.pushed}.`
-        : "Всё уже актуально в iCloud.";
+      const parts = [];
+      if (res.pushed > 0) parts.push(`выгружено файлов — ${res.pushed}`);
+      parts.push(...formatDeletionParts(res));
+      setFeedback(
+        parts.length > 0
+          ? `Готово: ${parts.join(", ")}.`
+          : "Всё уже актуально в iCloud."
+      );
     } catch (err) {
-      if (!signal.aborted) feedback.textContent = `Ошибка выгрузки: ${err?.message || err}`;
+      if (!signal.aborted) setFeedback(formatError("Ошибка выгрузки", err));
+    } finally {
+      if (!signal.aborted) setBusy(false);
+    }
+  });
+
+  refreshBtn.addEventListener("click", async () => {
+    setBusy(true);
+    setFeedback("Обновляю данные из iCloud...");
+    try {
+      const res = await ctx.call("refresh");
+      if (signal.aborted) return;
+      renderStatus(res.status);
+      const parts = [];
+      if (res.pulled > 0) parts.push(`подтянуто файлов — ${res.pulled}`);
+      parts.push(...formatDeletionParts(res));
+      setFeedback(
+        parts.length > 0
+          ? `Обновлено: ${parts.join(", ")}. Обновите страницу, чтобы увидеть актуальные чаты.`
+          : "Данные уже актуальны в iCloud."
+      );
+    } catch (err) {
+      if (!signal.aborted) setFeedback(formatError("Ошибка обновления", err));
     } finally {
       if (!signal.aborted) setBusy(false);
     }
@@ -131,16 +291,21 @@ function mountSyncPanel(ctx, container, signal) {
 
   pullBtn.addEventListener("click", async () => {
     setBusy(true);
-    feedback.textContent = "Подтягиваю сохранения из iCloud...";
+    setFeedback("Подтягиваю сохранения и удаления из iCloud...");
     try {
       const res = await ctx.call("pull");
       if (signal.aborted) return;
       renderStatus(res.status);
-      feedback.textContent = res.pulled > 0
-        ? `Подтянуто файлов: ${res.pulled} (локальный бэкап сохранён). Перезапустите LearnHarness или обновите страницу, чтобы увидеть свежие чаты.`
-        : "Локальная копия уже совпадает с облаком.";
+      const parts = [];
+      if (res.pulled > 0) parts.push(`подтянуто файлов — ${res.pulled}`);
+      parts.push(...formatDeletionParts(res));
+      setFeedback(
+        parts.length > 0
+          ? `Готово: ${parts.join(", ")} (локальный бэкап сохранён). Перезапустите LearnHarness или обновите страницу, чтобы увидеть актуальные чаты.`
+          : "Локальная копия уже совпадает с облаком."
+      );
     } catch (err) {
-      if (!signal.aborted) feedback.textContent = `Ошибка загрузки: ${err?.message || err}`;
+      if (!signal.aborted) setFeedback(formatError("Ошибка загрузки", err));
     } finally {
       if (!signal.aborted) setBusy(false);
     }
@@ -163,7 +328,7 @@ export function activate(ctx) {
         {
           title: "iCloud Sync",
           content: container => {
-            const dispose = mountSyncPanel(ctx, container, dialogController.signal);
+            const dispose = mountSyncPanel(ctx, container, dialogController.signal, { inDialog: true });
             return () => {
               dialogController.abort();
               ctx.signal.removeEventListener("abort", onHostAbort);
@@ -186,5 +351,5 @@ export function activate(ctx) {
     iconOnly: true,
   });
 
-  ctx.registerSettings((container, signal) => mountSyncPanel(ctx, container, signal));
+  ctx.registerSettings((container, signal) => mountSyncPanel(ctx, container, signal, { inDialog: false }));
 }

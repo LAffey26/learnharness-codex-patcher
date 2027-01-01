@@ -92,7 +92,7 @@ function patchServerJs(content) {
     const idx = updated.includes('process.lhCodex')
       ? updated.indexOf('try { process.lhCodex')
       : updated.indexOf(anchor);
-    const syncInject = "try { await (await import('./lh-icloud-sync.mjs')).setupICloudSync(); } catch { console.warn('[icloud-sync] initialization failed'); }\n";
+    const syncInject = "try { await (await import('./lh-icloud-sync.mjs')).setupICloudSync(); } catch (e) { console.warn('[icloud-sync] initialization failed:', e?.message || e); }\n";
     updated = updated.slice(0, idx) + syncInject + updated.slice(idx);
   }
 
@@ -504,8 +504,9 @@ async function interactiveMenu() {
     if (answer === '1') runPatch(targetRoot);
     else if (answer === '2') {
       const s = inspectStatus(targetRoot);
-      const allOk = s.serverJsCodexOk && s.serverJsICloudOk && s.cli.upToDate && s.codex.upToDate && s.icloud.upToDate && s.providerSourceOk && s.keyPresentOk && s.apiModelsOk && s.uiBillingOk && s.uiSettingsOk;
-      console.log(allOk ? '\n[OK] Всё уже актуально, изменений не требуется.' : '\nНайдены непропатченные компоненты — выберите пункт 1 для применения.');
+      const pluginsOk = bundledPlugins.every(id => s.plugins[id]?.upToDate);
+      const allOk = s.serverJsCodexOk && s.serverJsICloudOk && s.cli.upToDate && s.codex.upToDate && s.icloud.upToDate && s.providerSourceOk && s.keyPresentOk && s.apiModelsOk && s.uiBillingOk && s.uiSettingsOk && pluginsOk;
+      console.log(allOk ? '\n[OK] Всё уже актуально, изменений не требуется.' : '\nНайдены непропатченные или устаревшие компоненты — выберите пункт 1 для применения.');
     } else if (answer === '3') runRestore();
     else console.log('Выход.');
   } finally {
